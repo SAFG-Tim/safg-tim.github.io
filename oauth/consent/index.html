@@ -110,10 +110,29 @@
         return;
       }
 
+      // A failed Google sign-in comes back with an error instead of a code: show it, don't retry.
+      const hash = new URLSearchParams(location.hash.slice(1));
+      const failure = params.get("error_description") || hash.get("error_description") ||
+        params.get("error") || hash.get("error");
+      if (failure) {
+        setStatus(`Sign-in failed: ${failure}. Close this tab and try connecting again from Claude.`, true);
+        return;
+      }
+
       // Finishes the Google redirect (exchanges ?code=) if we just came back from it.
       const { data: { session } } = await supabase.auth.getSession();
       if (location.search.includes("code=")) history.replaceState(null, "", returnUrl());
-      if (!session) return signIn();
+      if (!session) {
+        // Never bounce to Google more than twice for one request.
+        const key = `safg-signin-tries:${authorizationId}`;
+        const tries = Number(sessionStorage.getItem(key) || "0") + 1;
+        sessionStorage.setItem(key, String(tries));
+        if (tries > 2) {
+          setStatus("Google sign-in didn't complete. Close this tab and try connecting again from Claude.", true);
+          return;
+        }
+        return signIn();
+      }
 
       const email = (session.user.email ?? "").toLowerCase();
       const domain = email.split("@")[1] ?? "";
